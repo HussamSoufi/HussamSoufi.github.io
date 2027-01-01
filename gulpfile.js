@@ -1,16 +1,15 @@
 "use strict";
 
 // Load plugins
-const autoprefixer = require("gulp-autoprefixer");
+const autoprefixer = require("gulp-autoprefixer").default;
 const browsersync = require("browser-sync").create();
 const cleanCSS = require("gulp-clean-css");
-const del = require("del");
+const fs = require("fs");
+const path = require("path");
 const gulp = require("gulp");
-const header = require("gulp-header");
-const merge = require("merge-stream");
-const plumber = require("gulp-plumber");
 const rename = require("gulp-rename");
-const sass = require("gulp-sass");
+const sass = require("gulp-sass")(require("sass"));
+const { Transform } = require("stream");
 const uglify = require("gulp-uglify");
 
 // Load package.json for banner
@@ -24,6 +23,18 @@ const banner = ['/*!\n',
   ' */\n',
   '\n'
 ].join('');
+
+// Put the banner in front of every file
+function addBanner() {
+  const text = Buffer.from(banner.replace(/<%= pkg\.(\w+) %>/g, (m, key) => pkg[key]));
+  return new Transform({
+    objectMode: true,
+    transform(file, enc, done) {
+      if (file.isBuffer()) file.contents = Buffer.concat([text, file.contents]);
+      done(null, file);
+    }
+  });
+}
 
 // BrowserSync
 function browserSync(done) {
@@ -44,53 +55,41 @@ function browserSyncReload(done) {
 
 // Clean vendor
 function clean() {
-  return del(["./vendor/"]);
+  return fs.promises.rm("./vendor/", { recursive: true, force: true });
 }
 
 // Bring third party dependencies from node_modules into vendor directory
-function modules() {
-  // Bootstrap
-  var bootstrap = gulp.src('./node_modules/bootstrap/dist/**/*')
-    .pipe(gulp.dest('./vendor/bootstrap'));
-  // Font Awesome CSS
-  var fontAwesomeCSS = gulp.src('./node_modules/@fortawesome/fontawesome-free/css/**/*')
-    .pipe(gulp.dest('./vendor/fontawesome-free/css'));
-  // Font Awesome Webfonts
-  var fontAwesomeWebfonts = gulp.src('./node_modules/@fortawesome/fontawesome-free/webfonts/**/*')
-    .pipe(gulp.dest('./vendor/fontawesome-free/webfonts'));
-  // jQuery Easing
-  var jqueryEasing = gulp.src('./node_modules/jquery.easing/*.js')
-    .pipe(gulp.dest('./vendor/jquery-easing'));
-  // jQuery
-  var jquery = gulp.src([
-      './node_modules/jquery/dist/*',
-      '!./node_modules/jquery/dist/core.js'
-    ])
-    .pipe(gulp.dest('./vendor/jquery'));
-  // Simple Line Icons
-  var simpleLineIconsFonts = gulp.src('./node_modules/simple-line-icons/fonts/**')
-    .pipe(gulp.dest('./vendor/simple-line-icons/fonts'));
-  var simpleLineIconsCSS = gulp.src('./node_modules/simple-line-icons/css/**')
-    .pipe(gulp.dest('./vendor/simple-line-icons/css'));
-  return merge(bootstrap, fontAwesomeCSS, fontAwesomeWebfonts, jquery, jqueryEasing, simpleLineIconsFonts, simpleLineIconsCSS);
+async function modules() {
+  // Copy a folder, byte for byte (fonts are binary), keeping only what "keep" allows
+  const copy = (from, to, keep = () => true) => fs.promises.cp("./node_modules/" + from, "./vendor/" + to, {
+    recursive: true,
+    filter: (src) => fs.statSync(src).isDirectory() || keep(path.relative("./node_modules/" + from, src))
+  });
+  await Promise.all([
+    copy("bootstrap/dist", "bootstrap"),
+    copy("@fortawesome/fontawesome-free/css", "fontawesome-free/css"),
+    copy("@fortawesome/fontawesome-free/webfonts", "fontawesome-free/webfonts"),
+    // only the scripts at the top of the package
+    copy("jquery.easing", "jquery-easing", (file) => /^[^\/]+\.js$/.test(file)),
+    copy("jquery/dist", "jquery", (file) => file !== "core.js"),
+    copy("simple-line-icons/fonts", "simple-line-icons/fonts"),
+    copy("simple-line-icons/css", "simple-line-icons/css")
+  ]);
 }
 
 // CSS task
 function css() {
   return gulp
     .src("./scss/**/*.scss")
-    .pipe(plumber())
     .pipe(sass({
-      outputStyle: "expanded",
-      includePaths: "./node_modules",
-    }))
-    .on("error", sass.logError)
+      style: "expanded",
+      loadPaths: ["./node_modules"],
+      quietDeps: true
+    }).on("error", sass.logError))
     .pipe(autoprefixer({
       cascade: false
     }))
-    .pipe(header(banner, {
-      pkg: pkg
-    }))
+    .pipe(addBanner())
     .pipe(gulp.dest("./css"))
     .pipe(rename({
       suffix: ".min"
@@ -108,9 +107,7 @@ function js() {
       '!./js/*.min.js'
     ])
     .pipe(uglify())
-    .pipe(header(banner, {
-      pkg: pkg
-    }))
+    .pipe(addBanner())
     .pipe(rename({
       suffix: '.min'
     }))
