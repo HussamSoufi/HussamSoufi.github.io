@@ -70,7 +70,7 @@ async function modules() {
     copy("@fortawesome/fontawesome-free/css", "fontawesome-free/css"),
     copy("@fortawesome/fontawesome-free/webfonts", "fontawesome-free/webfonts"),
     // only the scripts at the top of the package
-    copy("jquery.easing", "jquery-easing", (file) => file.endsWith(".js") && !/[\/]/.test(file)),
+    copy("jquery.easing", "jquery-easing", (file) => file.endsWith(".js") && path.dirname(file) === "."),
     copy("jquery/dist", "jquery", (file) => file !== "core.js"),
     copy("simple-line-icons/fonts", "simple-line-icons/fonts"),
     copy("simple-line-icons/css", "simple-line-icons/css")
